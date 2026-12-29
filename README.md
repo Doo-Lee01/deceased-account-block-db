@@ -7,7 +7,7 @@
 ```
 MySQL 8.0.46 · InnoDB · utf8mb4
 5 Schemas · 30 Tables · 321 Columns
-68 FOREIGN KEYs · 42 CHECKs · 17 UNIQUEs · 16 Indexes
+68 FOREIGN KEYs · 42 CHECKs · 17 UNIQUEs · 16 Explicit Indexes
 14 Business Scenarios · 12 Constraint Tests
 ```
 
@@ -16,6 +16,17 @@ MySQL 8.0.46 · InnoDB · utf8mb4
 | 거래 전송 → 실행 SQL 9단계 재생 | 슬라이드 31장 · 용어 팝업 65개 · ERD 탐색기 | 조문 원문과 검토 과정 | 주차별 학습일지 |
 
 > 산출물 전체는 [프로젝트 허브](https://Doo-Lee01.github.io/deceased-account-block-db/)에서 한 번에 볼 수 있습니다.
+
+## 핵심 기술 근거 빠르게 보기
+
+| 관심 영역 | 근거 문서 |
+| --- | --- |
+| 금융 업무 모델링 · 데이터 무결성 | [요구사항 → 제약 → SQL 검증 사례](docs/design-evidence.md) (출금 차단·예외인출) |
+| 데이터베이스 설계 · ERP | [도메인별 ERD](docs/domain-erd.md) (계정계·예외인출·대외계·채널계·정보계·공통) |
+| 백엔드 · 동시성 | [JDBC 트랜잭션 경계](docs/design-evidence.md#6-jdbc-트랜잭션과-동시성) · [동시성 실습](concurrency/) |
+| 쿼리 튜닝 · 실행계획 | [인덱스 설계와 재현 절차](docs/index-validation.md) · [검증 SQL](index_validation.sql) (실행 결과 미수집) |
+
+기존 검증 기록과 신규 재현 절차는 구분합니다. SQL 모델과 시뮬레이터는 전체 업무를 다루며, Java 콘솔은 거래 판정·입출금·채널 로그를 구현합니다. 수신 배치와 예외인출 지급 서비스는 후속 범위입니다.
 
 ![전체 ERD](docs/erd-overview.png)
 
@@ -26,7 +37,7 @@ MySQL 8.0.46 · InnoDB · utf8mb4
 
 ## 한눈에 보기
 
-### 검증 결과 (MySQL 8.0.46에서 실행 확인)
+### 기존 검증 기록 (MySQL 8.0.46)
 
 ```
 ✓ 업무 시나리오        14 / 14 실행
@@ -50,7 +61,7 @@ MySQL 8.0.46 · InnoDB · utf8mb4
 |---|---|
 | 과목 | 데이터베이스 · 2인 팀 |
 | 검증 환경 | MySQL 8.0.46 · InnoDB · utf8mb4 |
-| 후속 계획 | Java 콘솔 애플리케이션 연동 |
+| 후속 구현 | Java JDBC 콘솔 연동 완료 ([구현 가이드](java/README.md)); 수신 배치·예외인출 서비스는 후속 과제 |
 
 ---
 
@@ -105,7 +116,7 @@ SELECT table_schema, COUNT(*)
 
 `comm_code 5 · ext_link 3 · core_bank 15 · channel 3 · info_mart 4`가 나오면 정상입니다.
 
-`schema.sql`은 **재실행 가능**합니다. 첫 부분에서 기존 스키마를 모두 삭제하고 다시 만듭니다.
+`schema.sql`은 **재실행 가능**합니다. 첫 부분에서 기존 5개 스키마를 모두 삭제하고 다시 만듭니다. 반드시 별도 실습용 DB에서 실행하며 실제 운영 데이터가 있는 서버에서는 실행하지 마세요.
 
 ---
 
@@ -175,7 +186,7 @@ SELECT table_schema, COUNT(*)
 
 통계 쿼리가 원장을 직접 대량 스캔하면 거래 처리와 분석 조회가 같은 자원을 두고 경쟁할 수 있습니다. 대외계 원천을 재적재하거나 정리하는 작업이 계정계 데이터와 강하게 결합되면 운영이 어려워집니다. 채널계가 계정계와 FK로 묶이면 존재하지 않는 계좌번호로 온 요청을 저장할 수 없어 추적이 불가능해집니다.
 
-그래서 계층 내부는 FK로 묶고, 계층 사이는 값만 전달하는 구조로 잡았습니다.
+그래서 업무 계층 사이의 원천·채널·감사 참조는 논리 참조로 두었습니다. 공통코드와 영업일 등은 스키마를 넘어 FK로 참조합니다.
 
 ### 데이터가 쌓이는 순서
 
@@ -278,7 +289,7 @@ CONSTRAINT fk_expay_payee FOREIGN KEY (payee_id)
   REFERENCES payee_registry (payee_id)
 ```
 
-`NOT NULL`과 `FOREIGN KEY`를 함께 걸어야 합니다. NULL은 FK 검사를 통과하기 때문입니다. 이렇게 두면 어느 경로로 들어오든 DB가 거절하고, 등록되지 않은 계좌번호가 들어갈 자리 자체가 없습니다.
+`NOT NULL`과 `FOREIGN KEY`를 함께 걸어야 합니다. NULL은 FK 검사를 통과하기 때문입니다. 이렇게 두면 어느 경로로 들어오든 미등록 수취처 ID를 DB가 거절합니다. 신청과 실제 지급 수취처의 일치나 수취처 활성 상태까지 이 FK가 보장하지는 않으며, S7 교차 검증과 서비스 제어가 필요합니다.
 
 ### ④ FK를 걸지 않은 논리 참조 8개
 
@@ -318,7 +329,7 @@ valid_to_dtm DATETIME(3) NOT NULL DEFAULT '9999-12-31 23:59:59.999',
 UNIQUE KEY uk_cust_hist_current (cust_no, valid_to_dtm)
 ```
 
-NULL 대신 센티널 값을 쓴 이유는 UNIQUE 제약 때문입니다. MySQL의 UNIQUE는 NULL을 서로 다른 값으로 취급해 `(고객A, NULL)` 행이 여러 개여도 막지 않습니다. 실제 값을 넣어야 현재행이 하나임을 DB가 보장할 수 있습니다.
+NULL 대신 센티널 값을 쓴 이유는 UNIQUE 제약 때문입니다. MySQL의 UNIQUE는 NULL을 서로 다른 값으로 취급해 `(고객A, NULL)` 행이 여러 개여도 막지 않습니다. 실제 값을 넣으면 동일 고객의 현재행을 최대 하나로 제한할 수 있습니다. 현재행의 존재와 과거 구간의 비중복·연속성은 별도 검증이 필요합니다.
 
 > **운영 주의** — 새 상태를 넣기 전에 기존 현재행을 먼저 닫아야 합니다.
 > ```sql
@@ -553,7 +564,7 @@ mysql -u root -p --force < constraint_tests.sql
 | `1062` | UNIQUE 위반 — 중복 |
 | `3819` | CHECK 위반 — 조건 불충족 |
 
-전용 식별자(`C9000000001`, `10299000000001`)를 쓰므로 `schema.sql` 직후에도, `seed_data.sql` 적재 후에도 실행할 수 있습니다.
+테스트 중 정상 INSERT가 남으므로 별도 실습 DB에서 실행하고 반복할 때는 스키마를 재구성하세요. 전용 식별자(`C9000000001`, `10299000000001`)를 쓰므로 `schema.sql` 직후에도, `seed_data.sql` 적재 후에도 실행할 수 있습니다.
 
 ---
 
@@ -594,6 +605,7 @@ mysql -u root -p --force < constraint_tests.sql
 ├─ seed_data.sql              테스트 데이터셋 — 고객 5명 시나리오
 ├─ validation_queries.sql     업무 검증 쿼리 14종
 ├─ constraint_tests.sql       제약조건 위반 테스트 12종 (--force 필요)
+├─ index_validation.sql       인덱스 메타데이터 · 실행계획 확인용 SQL (신규 실행 결과 미수집)
 ├─ concurrency/               락 · 데드락 시연 5종 (A · B · OBS 터미널)
 ├─ java/                      Java 구현 — JDBC · HikariCP 콘솔 애플리케이션
 │   ├─ README.md              구현 가이드
@@ -602,6 +614,10 @@ mysql -u root -p --force < constraint_tests.sql
     ├─ index.html             산출물 허브 (Pages 첫 화면)
     ├─ simulator.html         운영 콘솔 시뮬레이터
     ├─ erd-overview.png       전체 ERD 이미지
+    ├─ erd-core.png           계정계 ERD 이미지
+    ├─ domain-erd.md          도메인별 ERD 탐색 가이드
+    ├─ design-evidence.md     업무 요구사항 · 제약 · 트랜잭션 근거
+    ├─ index-validation.md    인덱스 설계 의도와 검증 절차
     ├─ conceptual-erd.drawio  개념 ERD
     ├─ logical-erd.drawio     논리 ERD — 7개 탭
     ├─ presentation.html      발표 자료
@@ -660,7 +676,7 @@ mysql -u root -p --force < constraint_tests.sql
 | `service/` | 판정 흐름, 트랜잭션 경계, 채널 로그 |
 | `support/` | 커넥션 풀, 트랜잭션 템플릿, 예외 3계층 |
 
-`SELECT … FOR UPDATE` 선행과 `ERROR 1213` 자동 재시도가 들어 있습니다.
+`SELECT … FOR UPDATE` 선행과 재시도 템플릿이 들어 있습니다. 단, 저장소가 감싼 `DataAccessException`의 재시도 누락 가능성은 [트랜잭션 검토](docs/design-evidence.md#6-jdbc-트랜잭션과-동시성)에 명시했습니다.
 자세한 내용은 [`java/README.md`](java/README.md)에 있습니다.
 
 ---
@@ -679,13 +695,13 @@ mysql -u root -p --force < constraint_tests.sql
 
 동시 거래에서 생기는 문제를 재현하고 해결 순서를 검증해 [`concurrency/`](concurrency/)에 정리했습니다. 원리와 터미널 흐름은 [실습 보고서](https://Doo-Lee01.github.io/deceased-account-block-db/lock-lab-report.html)에서 슬라이드로 볼 수 있습니다.
 
-트랜잭션 제어는 스키마가 아니라 애플리케이션의 책임이므로 [`java/`](java/)에서 구현했습니다. `TxTemplate`이 트랜잭션 경계와 데드락 재시도를 담당하고, 잔액을 바꾸는 모든 경로가 `SELECT … FOR UPDATE`로 시작합니다.
+트랜잭션 제어는 스키마가 아니라 애플리케이션의 책임이므로 [`java/`](java/)에서 구현했습니다. `TxTemplate`이 트랜잭션 경계 및 직접 전달된 SQL 예외의 재시도를 담당하고, 현재 거래 서비스의 잔액 변경 경로는 `SELECT … FOR UPDATE`로 시작합니다. 저장소에서 예외를 감싸는 경우의 재시도 처리는 보완이 필요합니다.
 
 `acct_txn.acct_no`의 FK는 원장 기록 시 계좌 행에 공유락을 겁니다. 그래서 "원장 기록 → 잔액 변경" 순서로 두 거래가 같은 계좌를 처리하면 데드락이 납니다. 계좌를 `SELECT … FOR UPDATE`로 먼저 잠그면 해소되고, 이때도 일반 조회는 기다리지 않습니다. 이 해결은 트랜잭션 작성 방식의 문제라 `schema.sql`은 바꾸지 않았습니다.
 
 ### 다음 단계
 
-- ~~판정 로직을 Java 서비스 계층으로 이관 — `FOR UPDATE`와 데드락 재시도 포함~~ → [`java/`](java/)에서 완료
+- ~~판정 로직을 Java 서비스 계층으로 이관 — `FOR UPDATE` 포함~~ → [`java/`](java/)에서 완료; 래핑된 SQL 예외의 재시도 검증은 후속 과제
 - 배치 프로시저 — 사망정보 매칭에서 차단 생성까지
 - 예외 인출 흐름 구현 — `exc_request` → `exc_approval` → `exc_payout`
 - 로그 보존기간 확정과 아카이브 이관 설계
